@@ -5,6 +5,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -34,6 +35,12 @@ func flattenKVPairs(kvs []*logEntryKV) []interface{} {
 	return result
 }
 
+// errNotLogEntry reports a line that is JSON but not an hclog entry. A plugin
+// can write anything to stderr, so the caller logs such a line verbatim.
+func errNotLogEntry(key string, value interface{}) error {
+	return fmt.Errorf("%s is a %T, not a string", key, value)
+}
+
 // parseJSON handles parsing JSON output
 func parseJSON(input []byte) (*logEntry, error) {
 	var raw map[string]interface{}
@@ -46,17 +53,25 @@ func parseJSON(input []byte) (*logEntry, error) {
 
 	// Parse hclog-specific objects
 	if v, ok := raw["@message"]; ok {
-		entry.Message = v.(string)
+		if entry.Message, ok = v.(string); !ok {
+			return nil, errNotLogEntry("@message", v)
+		}
 		delete(raw, "@message")
 	}
 
 	if v, ok := raw["@level"]; ok {
-		entry.Level = v.(string)
+		if entry.Level, ok = v.(string); !ok {
+			return nil, errNotLogEntry("@level", v)
+		}
 		delete(raw, "@level")
 	}
 
 	if v, ok := raw["@timestamp"]; ok {
-		t, err := time.Parse("2006-01-02T15:04:05.000000Z07:00", v.(string))
+		timestamp, ok := v.(string)
+		if !ok {
+			return nil, errNotLogEntry("@timestamp", v)
+		}
+		t, err := time.Parse("2006-01-02T15:04:05.000000Z07:00", timestamp)
 		if err != nil {
 			return nil, err
 		}
